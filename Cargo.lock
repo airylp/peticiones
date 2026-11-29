@@ -2507,7 +2507,7 @@ dependencies = [
 
 [[package]]
 name = "peticiones"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "base64",
  "eframe",
