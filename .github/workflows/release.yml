@@ -1,6 +1,6 @@
 # Versiones: al subir un tag «v*» (p. ej. `git tag v0.1.0 && git push origin v0.1.0`)
 # compila peticiones en Linux, macOS (universal: Apple Silicon + Intel) y Windows y
-# publica los archivos en GitHub Releases. «Run workflow» (a mano) solo compila y
+# publica los archivos en GitHub Releases. Cada sistema publica sus archivos en cuanto termina. «Run workflow» (a mano) solo compila y
 # deja los archivos como artefactos, sin publicar nada.
 name: Versiones
 
@@ -123,27 +123,25 @@ jobs:
             dist/*.zip
             dist/*.exe
 
-  publish:
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-      - name: Publicar en Releases
+      # Cada sistema publica lo suyo al terminar (Windows no espera a macOS, que es
+      # el más lento y a veces GitHub lo cancela). El primero crea la versión.
+      - name: Publicar en Releases (este sistema)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ls -l dist
+          shopt -s nullglob
+          files=(dist/*.tar.gz dist/*.zip dist/*.exe)
+          ls -l "${files[@]}"
           notes="Prototipo de peticiones: cliente HTTP/SOAP con espacios compartibles como carpetas.
 
           - **macOS** (Apple Silicon e Intel): descarga \`peticiones-*-macos-universal.zip\`, descomprímelo y mueve *Peticiones.app* a Aplicaciones. No está firmada: la primera vez usa clic derecho → Abrir, o \`xattr -dr com.apple.quarantine /Applications/Peticiones.app\`.
           - **Windows** 10/11: abre \`peticiones-*-setup.exe\` (o, en PowerShell, \`irm https://raw.githubusercontent.com/airylp/peticiones/main/install.ps1 | iex\`). Versión portátil: \`peticiones-*-windows-x86_64.zip\`. SmartScreen: «Más información» → «Ejecutar de todas formas».
           - **Linux** x86_64: \`tar xzf peticiones-*-linux-x86_64.tar.gz\` y ejecuta \`./peticiones\`."
           if gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" dist/* --clobber -R "$GITHUB_REPOSITORY"
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber -R "$GITHUB_REPOSITORY"
           else
-            gh release create "$GITHUB_REF_NAME" dist/* --prerelease --title "peticiones $GITHUB_REF_NAME (prototipo)" --notes "$notes" -R "$GITHUB_REPOSITORY"
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" --prerelease --title "peticiones $GITHUB_REF_NAME (prototipo)" --notes "$notes" -R "$GITHUB_REPOSITORY" \
+              || gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber -R "$GITHUB_REPOSITORY"
           fi
