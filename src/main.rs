@@ -6,6 +6,7 @@ mod i18n;
 mod app;
 mod auth;
 mod beautify;
+mod descarga;
 mod estilo;
 mod http;
 mod icon;

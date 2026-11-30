@@ -1030,7 +1030,7 @@ fn avance(log: &[String]) -> (Fase, Option<f32>, usize) {
         } else if let Some(n) = t.strip_suffix('%').and_then(|x| x.rsplit(|c: char| c.is_whitespace() || c == '#').next()).and_then(|x| x.replace(',', ".").parse::<f32>().ok()) {
             pct = Some((n / 100.0).clamp(0.0, 1.0));
             fase = if n >= 100.0 { Fase::Instalando } else { Fase::Descargando };
-        } else if t.starts_with("curl ") {
+        } else if t.starts_with("curl ") || t.starts_with("GET ") {
             fase = Fase::Descargando;
         } else if t.starts_with("Finished ") || t.contains("==> Instalad") {
             fase = Fase::Instalando;

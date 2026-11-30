@@ -160,17 +160,16 @@ impl Updater {
         let (stage, installer) = (u.stage.clone(), u.installer.clone());
         std::thread::spawn(move || {
             let url = format!("https://api.github.com/repos/{}/releases?per_page=1", repo());
-            let out = hidden(Command::new("curl").args(["-fsSL", "-H", "Accept: application/vnd.github+json", &url]).env("PATH", path_env())).output();
+            let out = crate::descarga::texto(&url, Some("application/vnd.github+json"));
             let new = match out {
-                Ok(o) if o.status.success() => match parse_release(&String::from_utf8_lossy(&o.stdout)) {
+                Ok(o) => match parse_release(&o) {
                     Some((tag, setup)) => {
                         *installer.lock().unwrap() = setup;
                         if current_version() == Some(tag.as_str()) { Stage::UpToDate(tag) } else { Stage::Available(tag) }
                     }
                     None => Stage::Failed(t!("respuesta inesperada de GitHub").into()),
                 },
-                Ok(o) => Stage::Failed(tf!("no se pudo consultar GitHub: {e}", e = String::from_utf8_lossy(&o.stderr).trim())),
-                Err(e) => Stage::Failed(tf!("no se pudo ejecutar curl: {e}", e = e)),
+                Err(e) => Stage::Failed(tf!("no se pudo consultar GitHub: {e}", e = e)),
             };
             *stage.lock().unwrap() = new;
             ctx.request_repaint();
@@ -191,15 +190,29 @@ impl Updater {
                     None => Stage::Failed(t!("no hay instalador publicado").into()),
                     Some(url) => {
                         let target = std::env::temp_dir().join("peticiones-setup.exe");
-                        log.lock().unwrap().push(format!("curl {url}"));
+                        log.lock().unwrap().push(format!("GET {url}"));
                         ctx.request_repaint();
-                        match hidden(Command::new("curl").args(["-fsSL", "-o"]).arg(&target).arg(&url)).output() {
-                            Ok(o) if o.status.success() && target.is_file() => {
+                        let mut paso = -1i64;
+                        let r = crate::descarga::a_archivo(&url, &target, &mut |hechos, total| {
+                            // Una línea de porcentaje que se reemplaza (como la barra de curl).
+                            let Some(linea) = crate::descarga::linea_avance(hechos, total) else { return };
+                            let p = (hechos * 200 / total.unwrap_or(1).max(1)) as i64;
+                            if p != paso {
+                                paso = p;
+                                let mut l = log.lock().unwrap();
+                                if l.last().is_some_and(|x| x.ends_with('%')) {
+                                    l.pop();
+                                }
+                                l.push(linea);
+                                ctx.request_repaint();
+                            }
+                        });
+                        match r {
+                            Ok(()) => {
                                 log.lock().unwrap().push(format!("==> {}", target.display()));
                                 Stage::Done(target)
                             }
-                            Ok(o) => Stage::Failed(tf!("no se pudo descargar: {e}", e = String::from_utf8_lossy(&o.stderr).trim())),
-                            Err(e) => Stage::Failed(tf!("no se pudo ejecutar curl: {e}", e = e)),
+                            Err(e) => Stage::Failed(tf!("no se pudo descargar: {e}", e = e)),
                         }
                     }
                 };
