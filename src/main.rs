@@ -45,13 +45,13 @@ fn main() -> eframe::Result {
     // En modo captura (pruebas) la ventana no se activa: no roba el teclado.
     let testing = std::env::var_os("PETICIONES_SCREENSHOT").is_some();
     let options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default()
+        viewport: icon::con_icono(eframe::egui::ViewportBuilder::default()
             .with_active(!testing)
             .with_title("Peticiones")
             .with_app_id("peticiones")
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([800.0, 480.0])
-            .with_icon(std::sync::Arc::new(icon::app_icon())),
+            ),
         persist_window: !testing,
         ..Default::default()
     };

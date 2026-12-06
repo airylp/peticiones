@@ -158,6 +158,8 @@ colocar_app() {
     fi
     rm -rf "$destino/Peticiones.app"
     mv "$src" "$destino/Peticiones.app"
+    # Fecha nueva: Finder, el Dock y Launchpad vuelven a leer el ícono (si no, a ratos muestran el de la caché o uno genérico).
+    touch "$destino/Peticiones.app" "$destino/Peticiones.app/Contents/Info.plist" 2>/dev/null || true
     /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$destino/Peticiones.app" 2>/dev/null || true
     ruta="$destino/Peticiones.app"
     if [ "$abierta" = 1 ]; then open "$ruta" || true; fi

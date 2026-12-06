@@ -376,6 +376,14 @@ pub fn rgba(size: usize) -> Vec<u8> {
     render(size)
 }
 
+/// Pone el ícono de la ventana, salvo en macOS dentro de un `.app`: ahí el Dock usa el
+/// `.icns` del paquete (con los márgenes de macOS) y ponerlo al arrancar lo cambia por
+/// este dibujo: a ratos se veía uno, a ratos el otro (o ninguno mientras cambiaba).
+pub fn con_icono(vb: eframe::egui::ViewportBuilder) -> eframe::egui::ViewportBuilder {
+    let en_paquete = cfg!(target_os = "macos") && std::env::current_exe().ok().is_some_and(|p| p.to_string_lossy().contains(".app/Contents/MacOS/"));
+    if en_paquete { vb } else { vb.with_icon(std::sync::Arc::new(app_icon())) }
+}
+
 pub fn app_icon() -> IconData {
     let size = SIZE;
     IconData { rgba: render(size), width: size as u32, height: size as u32 }
