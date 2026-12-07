@@ -591,6 +591,10 @@ pub fn aplicar(ctx: &Context) {
             s.visuals.selection.stroke = Stroke::new(1.0, if dark { Color32::from_rgb(mix_white(r, 0.55), mix_white(g, 0.55), mix_white(b, 0.55)) } else { Color32::from_rgb(k(r, 0.55), k(g, 0.55), k(b, 0.55)) });
             paleta_tailwind(&mut s.visuals, dark);
             s.visuals.hyperlink_color = if dark { Color32::from_rgb(mix_white(r, 0.35), mix_white(g, 0.35), mix_white(b, 0.35)) } else { Color32::from_rgb(k(r, 0.8), k(g, 0.8), k(b, 0.8)) };
+            // Cursor de texto bien visible: del color del texto (no el azul tenue de egui),
+            // 2 px y sin parpadeo (parpadeando, a ratos no se veía en las celdas ni en el editor).
+            s.visuals.text_cursor.stroke = Stroke::new(2.0, if dark { Color32::from_rgb(244, 244, 245) } else { Color32::from_rgb(24, 24, 27) });
+            s.visuals.text_cursor.blink = false;
         });
     }
 }
