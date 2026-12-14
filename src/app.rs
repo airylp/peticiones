@@ -178,6 +178,10 @@ pub struct App {
     session_dirty: bool,
     last_session_save: Instant,
     opts: Options,
+    /// «Obtener token» en curso: (id del espacio, clave del token, resultado).
+    token_job: Option<Receiver<(String, String, Result<store::Token, String>)>>,
+    /// Último resultado de «Obtener token»: (bien, texto).
+    token_msg: Option<(bool, String)>,
     /// Modo captura (pruebas): ruta de salida y fotogramas pintados.
     screenshot: Option<String>,
     frames: u32,
@@ -345,6 +349,27 @@ fn auth_editor(ui: &mut Ui, a: &mut Auth, for_space: bool) -> bool {
             ui.end_row();
         }
         Auth::OAuth2(o) => {
+            // Microsoft Entra ID: con el tenant se rellenan las URLs (y un alcance típico si no hay).
+            ui.label("Microsoft Entra ID");
+            ui.horizontal(|ui| {
+                let id = ui.make_persistent_id(("tenant_entra", for_space));
+                let mut tenant = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_else(|| crate::auth::entra_tenant(&o.token_url).unwrap_or_default());
+                ui.add(TextEdit::singleline(&mut tenant).hint_text(t!("tenant: id, dominio o common")).desired_width(280.0).font(TextStyle::Monospace));
+                if ui.add_enabled(!tenant.trim().is_empty(), Button::new(t!("Rellenar URLs"))).on_hover_text("login.microsoftonline.com/<tenant>/oauth2/v2.0/authorize · /token").clicked() {
+                    let (a, tk) = crate::auth::entra_urls(&tenant);
+                    o.auth_url = a;
+                    o.token_url = tk;
+                    if o.scope.trim().is_empty() {
+                        o.scope = match o.flow {
+                            OAuthFlow::ClientCredentials => "https://graph.microsoft.com/.default".into(),
+                            OAuthFlow::AuthorizationCode => "openid profile offline_access https://graph.microsoft.com/User.Read".into(),
+                        };
+                    }
+                    changed = true;
+                }
+                ui.data_mut(|d| d.insert_temp(id, tenant));
+            });
+            ui.end_row();
             ui.label(t!("Flujo"));
             ui.horizontal(|ui| {
                 changed |= ui.radio_value(&mut o.flow, OAuthFlow::ClientCredentials, "Client credentials").changed();
@@ -375,6 +400,120 @@ fn auth_editor(ui: &mut Ui, a: &mut Auth, for_space: bool) -> bool {
         ui.weak(hint);
     }
     changed
+}
+
+/// Lo que hace el panel del token.
+enum TokenAct {
+    Get,
+    Forget,
+}
+
+/// Panel «Token»: botón para pedirlo ahora y el token guardado (caducidad, copiar, JWT decodificado).
+fn token_panel(ui: &mut Ui, cfg: &crate::model::OAuth2, token: Option<&store::Token>, busy: bool, msg: Option<&(bool, String)>) -> Option<TokenAct> {
+    let mut act = None;
+    ui.add_space(8.0);
+    crate::estilo::tarjeta(ui, "Token", |ui| {
+        ui.horizontal(|ui| {
+            let label = if token.is_some() { t!("Obtener token nuevo") } else { t!("Obtener token") };
+            if ui.add_enabled(!busy, IconButton::new(Icon::Download, Tone::Live).label(label).primary()).on_hover_text(t!("Lo pide ahora al proveedor; al enviar una petición también se pide solo si hace falta")).clicked() {
+                act = Some(TokenAct::Get);
+            }
+            if busy {
+                ui.spinner();
+                ui.label(if cfg.flow == OAuthFlow::AuthorizationCode { t!("Esperando al navegador (inicia sesión y acepta)…") } else { t!("Pidiendo el token…") });
+            } else if token.is_some() && ui.button(t!("Olvidar token")).on_hover_text(t!("Lo borra de este equipo; la próxima petición pedirá otro")).clicked() {
+                act = Some(TokenAct::Forget);
+            }
+        });
+        if let Some((ok, m)) = msg {
+            let t = if *ok { crate::estilo::Tipo::Exito } else { crate::estilo::Tipo::Error };
+            ui.add_space(4.0);
+            crate::estilo::alerta(ui, t, m);
+        }
+        let Some(tok) = token else {
+            ui.add_space(4.0);
+            ui.weak(t!("Sin token todavía. «Obtener token» lo pide ahora; al enviar una petición también se pide solo."));
+            return;
+        };
+        ui.add_space(6.0);
+        Grid::new("token_datos").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
+            ui.weak(t!("Tipo"));
+            ui.label(if tok.token_type.is_empty() { "Bearer" } else { &tok.token_type });
+            ui.end_row();
+            ui.weak(t!("Caduca"));
+            if tok.expires_at == 0 {
+                ui.label(t!("no lo dijo el proveedor"));
+            } else {
+                let gone = tok.expires_at <= crate::auth::now_secs();
+                let text = format!("{}  ({})", crate::auth::utc(tok.expires_at), crate::auth::relative(tok.expires_at));
+                if gone { ui.colored_label(ui.visuals().error_fg_color, text) } else { ui.label(text) };
+            }
+            ui.end_row();
+            ui.weak("Refresh token");
+            ui.label(if tok.refresh_token.is_empty() { t!("no") } else { t!("sí (se renueva solo)") });
+            ui.end_row();
+        });
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.weak("Access token");
+            if ui.small_button(t!("Copiar")).clicked() {
+                ui.ctx().copy_text(tok.access_token.clone());
+            }
+            if ui.small_button(t!("Copiar como cabecera")).on_hover_text("Authorization: Bearer …").clicked() {
+                let kind = if tok.token_type.is_empty() { "Bearer" } else { &tok.token_type };
+                ui.ctx().copy_text(format!("Authorization: {kind} {}", tok.access_token));
+            }
+        });
+        let mut shown = tok.access_token.as_str();
+        ScrollArea::vertical().id_salt("token_crudo").max_height(64.0).show(ui, |ui| {
+            ui.add(TextEdit::multiline(&mut shown).font(TextStyle::Monospace).desired_width(f32::INFINITY).desired_rows(3));
+        });
+        // JWT (Entra ID, Auth0, Keycloak…): sus datos, sin verificar la firma.
+        if let Some(j) = crate::auth::decode_jwt(&tok.access_token) {
+            ui.add_space(6.0);
+            ui.label(RichText::new(t!("Datos del token (JWT, sin verificar la firma)")).strong());
+            Grid::new("token_claims").num_columns(2).spacing([12.0, 4.0]).striped(true).show(ui, |ui| {
+                let names: [(&str, &str); 14] = [
+                    ("aud", t!("Para (audiencia)")),
+                    ("iss", t!("Emisor")),
+                    ("tid", "Tenant"),
+                    ("appid", "App (client) ID"),
+                    ("azp", "App (client) ID"),
+                    ("app_displayname", t!("Aplicación")),
+                    ("oid", t!("Objeto (oid)")),
+                    ("upn", t!("Usuario")),
+                    ("preferred_username", t!("Usuario")),
+                    ("name", t!("Nombre")),
+                    ("scp", t!("Permisos delegados (scp)")),
+                    ("roles", t!("Roles de aplicación")),
+                    ("iat", t!("Emitido")),
+                    ("exp", t!("Caduca")),
+                ];
+                for (k, label) in names {
+                    let Some(v) = j.claims.get(k) else { continue };
+                    ui.weak(label).on_hover_text(k);
+                    let text = match (k, v) {
+                        ("iat" | "exp" | "nbf", serde_json::Value::Number(n)) => n.as_u64().map_or(v.to_string(), |s| format!("{}  ({})", crate::auth::utc(s), crate::auth::relative(s))),
+                        (_, serde_json::Value::String(s)) => s.clone(),
+                        (_, serde_json::Value::Array(a)) => a.iter().map(|x| x.as_str().map_or(x.to_string(), str::to_string)).collect::<Vec<_>>().join(", "),
+                        _ => v.to_string(),
+                    };
+                    ui.add(Label::new(RichText::new(text).monospace()).wrap().selectable(true));
+                    ui.end_row();
+                }
+            });
+            CollapsingHeader::new(t!("Todo el contenido (JSON)")).id_salt("token_json").show(ui, |ui| {
+                let pretty = |v: &serde_json::Value| serde_json::to_string_pretty(v).unwrap_or_default();
+                let mut text = format!("// header\n{}\n// payload\n{}", pretty(&j.header), pretty(&j.claims));
+                ui.add(TextEdit::multiline(&mut text.as_str()).font(TextStyle::Monospace).desired_width(f32::INFINITY));
+                if ui.small_button(t!("Copiar")).clicked() {
+                    text = pretty(&j.claims);
+                    ui.ctx().copy_text(text);
+                }
+            });
+        }
+    });
+    act
 }
 
 /// Líneas (inicio, fin) de un texto, para pintar solo las visibles.
@@ -451,6 +590,8 @@ impl App {
             avisos: Default::default(),
             export_dir: None,
             fetch: None,
+            token_job: None,
+            token_msg: None,
             test_step: 0,
             test_mouse: Pos2::ZERO,
             session,
@@ -617,8 +758,41 @@ impl App {
         self.tabs[i].pending = Some((rx, Instant::now()));
     }
 
+    /// «Obtener token»: uno nuevo (sin la caché) en un hilo; al llegar se guarda como al enviar.
+    fn get_token(&mut self, i: usize, c: crate::model::OAuth2, ctx: &Context) {
+        if self.token_job.is_some() {
+            return;
+        }
+        let Some(si) = self.space_of(&self.tabs[i].space) else { return };
+        let space = self.spaces[si].file.id.clone();
+        let opts = self.opts.clone();
+        let (tx, rx) = channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let key = crate::auth::token_key(&c);
+            let r = crate::auth::oauth_token(&c, None, &opts).map(|(t, _)| t);
+            let _ = tx.send((space, key, r));
+            ctx.request_repaint();
+        });
+        self.token_job = Some(rx);
+        self.token_msg = None;
+    }
+
     /// Recoge las respuestas que hayan llegado.
     fn poll_responses(&mut self) {
+        if let Some(Ok((space, key, r))) = self.token_job.as_ref().map(|rx| rx.try_recv()) {
+            self.token_job = None;
+            match r {
+                Ok(tok) => {
+                    if let Some(s) = self.spaces.iter_mut().find(|s| s.file.id == space) {
+                        s.secrets.tokens.insert(key, tok);
+                        let _ = store::save_secrets(&s.file.id, &s.secrets);
+                    }
+                    self.token_msg = Some((true, t!("Token obtenido y guardado: las peticiones lo usan solas.").into()));
+                }
+                Err(e) => self.token_msg = Some((false, tf!("No se pudo obtener: {e}", e = e))),
+            }
+        }
         for i in 0..self.tabs.len() {
             let Some((rx, _)) = &self.tabs[i].pending else { continue };
             let Ok(out) = rx.try_recv() else { continue };
@@ -979,6 +1153,21 @@ impl App {
         let mut do_send = false;
         let mut changed = false;
         let mut curl_note = None;
+        // OAuth 2.0 de la petición (propio o heredado del espacio), ya con variables, y su token guardado.
+        let oauth = (self.tabs[i].sub == ReqTab::Auth)
+            .then(|| self.space_of(&self.tabs[i].space))
+            .flatten()
+            .and_then(|si| {
+                let sp = &self.spaces[si];
+                match http::prepare(&clean(&self.tabs[i].req), &sp.file, &sp.scope()).auth {
+                    Auth::OAuth2(c) => {
+                        let tok = sp.secrets.tokens.get(&crate::auth::token_key(&c)).cloned();
+                        Some((c, tok))
+                    }
+                    _ => None,
+                }
+            });
+        let mut token_act = None;
         {
             let t = &mut self.tabs[i];
             ui.horizontal(|ui| {
@@ -1040,7 +1229,9 @@ impl App {
                 }
             });
             ui.separator();
-            let max_h = (ui.available_height() * 0.45).max(120.0);
+            // Auth con OAuth: más alto (formulario + token).
+            let share = if t.sub == ReqTab::Auth && oauth.is_some() { 0.7 } else { 0.45 };
+            let max_h = (ui.available_height() * share).max(120.0);
             ScrollArea::vertical().id_salt("reqbody").max_height(max_h).auto_shrink([false, true]).show(ui, |ui| match t.sub {
                 ReqTab::Params => {
                     changed |= pairs_editor(ui, "params", &mut t.req.params, t!("parámetro"), t!("valor"));
@@ -1089,9 +1280,20 @@ impl App {
                         }
                     }
                 }
-                ReqTab::Auth => {
-                    changed |= auth_editor(ui, &mut t.req.auth, false);
-                }
+                ReqTab::Auth => match &oauth {
+                    // Con OAuth y sitio: formulario a la izquierda y el token a la derecha (si no, debajo).
+                    Some((c, tok)) if ui.available_width() >= 860.0 => {
+                        ui.columns(2, |cols| {
+                            changed |= auth_editor(&mut cols[0], &mut t.req.auth, false);
+                            token_act = token_panel(&mut cols[1], c, tok.as_ref(), self.token_job.is_some(), self.token_msg.as_ref());
+                        });
+                    }
+                    Some((c, tok)) => {
+                        changed |= auth_editor(ui, &mut t.req.auth, false);
+                        token_act = token_panel(ui, c, tok.as_ref(), self.token_job.is_some(), self.token_msg.as_ref());
+                    }
+                    None => changed |= auth_editor(ui, &mut t.req.auth, false),
+                },
                 ReqTab::Notes => {
                     changed |= ui.add(TextEdit::multiline(&mut t.req.notes).desired_rows(6).desired_width(f32::INFINITY).hint_text(t!("Descripción, ejemplos, enlaces…"))).changed();
                 }
@@ -1103,6 +1305,18 @@ impl App {
         }
         if let Some(n) = curl_note {
             self.msg(n);
+        }
+        match (token_act, oauth) {
+            (Some(TokenAct::Get), Some((c, _))) => self.get_token(i, c, &ctx),
+            (Some(TokenAct::Forget), Some((c, _))) => {
+                if let Some(si) = self.space_of(&self.tabs[i].space.clone()) {
+                    let s = &mut self.spaces[si];
+                    s.secrets.tokens.remove(&crate::auth::token_key(&c));
+                    let _ = store::save_secrets(&s.file.id, &s.secrets);
+                }
+                self.token_msg = None;
+            }
+            _ => {}
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter)) {
             do_send = true;
@@ -1791,6 +2005,18 @@ impl App {
                 self.dialog = Some(Dialog::Settings);
             }
         }
+        // PETICIONES_OBTENER_TOKEN=1: como pulsar «Obtener token» en la petición activa.
+        if self.frames == 5 && std::env::var_os("PETICIONES_OBTENER_TOKEN").is_some() {
+            if let Some(a) = self.active {
+                let c = self.space_of(&self.tabs[a].space).and_then(|si| match http::prepare(&clean(&self.tabs[a].req), &self.spaces[si].file, &self.spaces[si].scope()).auth {
+                    Auth::OAuth2(c) => Some(c),
+                    _ => None,
+                });
+                if let Some(c) = c {
+                    self.get_token(a, c, ctx);
+                }
+            }
+        }
         if self.frames == 5 && std::env::var_os("PETICIONES_ENVIAR").is_some() {
             if let Some(a) = self.active {
                 self.send(a, ctx);
@@ -1821,7 +2047,7 @@ impl App {
                 self.dialog = Some(Dialog::Import(d));
             }
         }
-        let busy = self.tabs.iter().any(|t| t.pending.is_some()) || self.fetch.is_some();
+        let busy = self.tabs.iter().any(|t| t.pending.is_some()) || self.fetch.is_some() || self.token_job.is_some();
         let scripted = std::env::var("PETICIONES_RATON").is_ok_and(|s| self.test_step < s.split(';').count());
         if self.frames < 40 || busy || scripted {
             ctx.request_repaint();

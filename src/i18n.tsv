@@ -310,3 +310,36 @@ Ver detalle	Show details	Voir le détail
 Copiar detalle	Copy details	Copier le détail
 Copia el registro para pegarlo en un reporte	Copies the log to paste into a report	Copie le journal pour le coller dans un rapport
 Sin registro.	No log.	Aucun journal.
+Aplicación	Application	Application
+Caduca	Expires	Expire
+Copiar como cabecera	Copy as header	Copier comme en-tête
+Datos del token (JWT, sin verificar la firma)	Token data (JWT, signature not verified)	Données du jeton (JWT, signature non vérifiée)
+Emisor	Issuer	Émetteur
+Emitido	Issued	Émis
+Esperando al navegador (inicia sesión y acepta)…	Waiting for the browser (sign in and accept)…	En attente du navigateur (connectez-vous et acceptez)…
+Lo borra de este equipo; la próxima petición pedirá otro	Deletes it from this computer; the next request will ask for another	Le supprime de cet ordinateur ; la prochaine requête en demandera un autre
+Lo pide ahora al proveedor; al enviar una petición también se pide solo si hace falta	Requests it from the provider now; sending a request also gets one when needed	Le demande maintenant au fournisseur ; l'envoi d'une requête en obtient aussi un si besoin
+Objeto (oid)	Object (oid)	Objet (oid)
+Obtener token	Get token	Obtenir le jeton
+Obtener token nuevo	Get a new token	Obtenir un nouveau jeton
+Olvidar token	Forget token	Oublier le jeton
+Para (audiencia)	For (audience)	Pour (audience)
+Permisos delegados (scp)	Delegated permissions (scp)	Permissions déléguées (scp)
+Pidiendo el token…	Requesting the token…	Demande du jeton…
+Rellenar URLs	Fill in URLs	Remplir les URL
+Roles de aplicación	Application roles	Rôles d'application
+Sin token todavía. «Obtener token» lo pide ahora; al enviar una petición también se pide solo.	No token yet. “Get token” requests it now; sending a request also gets one automatically.	Pas encore de jeton. « Obtenir le jeton » le demande maintenant ; l'envoi d'une requête en obtient aussi un automatiquement.
+Tipo	Type	Type
+Todo el contenido (JSON)	Full contents (JSON)	Tout le contenu (JSON)
+en {t}	in {t}	dans {t}
+hace {t}	{t} ago	il y a {t}
+no	no	non
+no lo dijo el proveedor	not stated by the provider	non indiqué par le fournisseur
+sí (se renueva solo)	yes (renews automatically)	oui (se renouvelle tout seul)
+tenant: id, dominio o common	tenant: id, domain or common	tenant : id, domaine ou common
+{n} días	{n} days	{n} jours
+{n} h	{n} h	{n} h
+{n} min	{n} min	{n} min
+{n} s	{n} s	{n} s
+Token obtenido y guardado: las peticiones lo usan solas.	Token obtained and saved: requests use it automatically.	Jeton obtenu et enregistré : les requêtes l'utilisent automatiquement.
+No se pudo obtener: {e}	Could not get it: {e}	Impossible de l'obtenir : {e}

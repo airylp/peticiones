@@ -437,3 +437,91 @@ mod tests {
         h.join().unwrap();
     }
 }
+
+// ---------- ver un token ----------
+
+/// Partes de un JWT ya decodificadas (cabecera y datos), como JSON bonito.
+pub struct Jwt {
+    pub header: serde_json::Value,
+    pub claims: serde_json::Value,
+}
+
+/// Decodifica (sin verificar la firma) un JWT `xxx.yyy.zzz`; `None` si no lo es.
+pub fn decode_jwt(token: &str) -> Option<Jwt> {
+    let mut parts = token.trim().split('.');
+    let (h, c) = (parts.next()?, parts.next()?);
+    parts.next()?;
+    let dec = |s: &str| -> Option<serde_json::Value> {
+        let b = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(s.trim_end_matches('=')).ok()?;
+        serde_json::from_slice(&b).ok()
+    };
+    let (header, claims) = (dec(h)?, dec(c)?);
+    claims.is_object().then_some(Jwt { header, claims })
+}
+
+/// Fecha y hora UTC de segundos Unix («2026-12-14 18:05:09 UTC»), sin dependencias.
+pub fn utc(ts: u64) -> String {
+    let (days, secs) = (ts / 86_400, ts % 86_400);
+    // Días desde 1970 → fecha civil (algoritmo de H. Hinnant).
+    let z = days as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    format!("{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02} UTC", secs / 3600, secs / 60 % 60, secs % 60)
+}
+
+/// Segundos Unix de ahora.
+pub fn now_secs() -> u64 {
+    now()
+}
+
+/// «en 59 min», «hace 3 min», «en 2 h».
+pub fn relative(ts: u64) -> String {
+    let n = now();
+    let (d, future) = if ts >= n { (ts - n, true) } else { (n - ts, false) };
+    let s = match d {
+        0..60 => tf!("{n} s", n = d),
+        60..7200 => tf!("{n} min", n = d / 60),
+        7200..172_800 => tf!("{n} h", n = d / 3600),
+        _ => tf!("{n} días", n = d / 86_400),
+    };
+    if future { tf!("en {t}", t = s) } else { tf!("hace {t}", t = s) }
+}
+
+/// URLs de Microsoft Entra ID (v2.0) para un tenant (id, dominio, `common`, `organizations`…).
+pub fn entra_urls(tenant: &str) -> (String, String) {
+    let t = tenant.trim().trim_matches('/');
+    (format!("https://login.microsoftonline.com/{t}/oauth2/v2.0/authorize"), format!("https://login.microsoftonline.com/{t}/oauth2/v2.0/token"))
+}
+
+/// Tenant de una URL de Entra ID, si lo es.
+pub fn entra_tenant(url: &str) -> Option<String> {
+    let rest = url.split("login.microsoftonline.com/").nth(1)?;
+    let t = rest.split('/').next()?;
+    (!t.is_empty()).then(|| t.to_string())
+}
+
+#[cfg(test)]
+mod token_tests {
+    use super::*;
+
+    #[test]
+    fn jwt_y_fechas() {
+        let b = |v: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(v);
+        let tok = format!("{}.{}.firma", b(r#"{"alg":"RS256","typ":"JWT"}"#), b(r#"{"aud":"api://x","tid":"abc","exp":1781460309,"roles":["Leer"]}"#));
+        let j = decode_jwt(&tok).unwrap();
+        assert_eq!(j.header["alg"], "RS256");
+        assert_eq!(j.claims["tid"], "abc");
+        assert!(decode_jwt("no-es-un-jwt").is_none());
+        assert!(decode_jwt("abc.def").is_none());
+        assert_eq!(utc(0), "1970-01-01 00:00:00 UTC");
+        assert_eq!(utc(1_781_460_309), "2026-06-14 18:05:09 UTC");
+        assert_eq!(entra_tenant("https://login.microsoftonline.com/contoso.onmicrosoft.com/oauth2/v2.0/token").as_deref(), Some("contoso.onmicrosoft.com"));
+        assert_eq!(entra_urls("common").1, "https://login.microsoftonline.com/common/oauth2/v2.0/token");
+    }
+}
