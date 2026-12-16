@@ -522,7 +522,9 @@ fn texts_editor(ui: &mut Ui, texts: &mut Vec<crate::model::Fragment>) -> (bool, 
                 }
                 ui.data_mut(|d| d.insert_temp(id, b64));
             });
-            let r = ui.add(TextEdit::multiline(&mut f.text).code_editor().desired_rows(10).desired_width(f32::INFINITY));
+            let lang = crate::colorea::detect(&f.text);
+            let mut lay = |ui: &Ui, buf: &dyn TextBuffer, wrap: f32| crate::colorea::layout(ui, buf.as_str(), lang, wrap);
+            let r = ui.add(TextEdit::multiline(&mut f.text).code_editor().desired_rows(10).desired_width(f32::INFINITY).layouter(&mut lay));
             changed |= r.changed();
             // Estado: bien formado y cuánto ocupa en Base64 (sin las variables, que se ponen al enviar).
             let id = ui.make_persistent_id(("texto_estado", k));
@@ -1463,7 +1465,13 @@ impl App {
                                     }
                                 }
                             }
-                            changed |= ui.add(TextEdit::multiline(&mut t.req.body.text).code_editor().desired_rows(text_rows).desired_width(f32::INFINITY)).changed();
+                            let lang = match k {
+                                BodyKind::Json => crate::colorea::Lang::Json,
+                                BodyKind::Xml | BodyKind::Soap11 | BodyKind::Soap12 => crate::colorea::Lang::Xml,
+                                _ => crate::colorea::detect(&t.req.body.text),
+                            };
+                            let mut lay = |ui: &Ui, buf: &dyn TextBuffer, wrap: f32| crate::colorea::layout(ui, buf.as_str(), lang, wrap);
+                            changed |= ui.add(TextEdit::multiline(&mut t.req.body.text).code_editor().desired_rows(text_rows).desired_width(f32::INFINITY).layouter(&mut lay)).changed();
                         }
                     }
                 }
@@ -1562,8 +1570,11 @@ impl App {
         let mut changed = false;
         Window::new(title).id(Id::unique("ampliar")).open(&mut open).default_size([900.0, 620.0]).default_pos(ctx.content_rect().center() - vec2(450.0, 310.0)).resizable(true).collapsible(false).show(ctx, |ui| {
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                let te = TextEdit::multiline(text).desired_width(f32::INFINITY).desired_rows(((ui.available_height() - 10.0) / ui.text_style_height(&TextStyle::Monospace)).max(10.0) as usize);
-                let te = if code { te.code_editor() } else { te };
+                let rows = ((ui.available_height() - 10.0) / ui.text_style_height(&TextStyle::Monospace)).max(10.0) as usize;
+                let lang = if code { crate::colorea::detect(text) } else { crate::colorea::Lang::Plain };
+                let mut lay = |ui: &Ui, buf: &dyn TextBuffer, wrap: f32| crate::colorea::layout(ui, buf.as_str(), lang, wrap);
+                let te = TextEdit::multiline(text).desired_width(f32::INFINITY).desired_rows(rows);
+                let te = if code { te.code_editor().layouter(&mut lay) } else { te };
                 changed |= ui.add(te).changed();
             });
         });
@@ -1651,15 +1662,21 @@ impl App {
                 }
                 let (_, text, spans) = t.view.as_ref().unwrap();
                 if text.len() <= SMALL_BODY {
+                    let lang = crate::colorea::detect(text);
                     ScrollArea::both().id_salt("respbody").auto_shrink(false).show(ui, |ui| {
                         let mut s: &str = text;
-                        ui.add(TextEdit::multiline(&mut s).code_editor().desired_width(f32::INFINITY));
+                        let mut lay = |ui: &Ui, buf: &dyn TextBuffer, wrap: f32| crate::colorea::layout(ui, buf.as_str(), lang, wrap);
+                        ui.add(TextEdit::multiline(&mut s).code_editor().desired_width(f32::INFINITY).layouter(&mut lay));
                     });
                 } else {
                     let row_h = ui.text_style_height(&TextStyle::Monospace);
                     ScrollArea::both().id_salt("respbody").auto_shrink(false).show_rows(ui, row_h, spans.len(), |ui, rows| {
+                        // Grande: por filas visibles, cada una con sus colores.
+                        let lang = crate::colorea::detect(text);
+                        let font = TextStyle::Monospace.resolve(ui.style());
+                        let (dark, plain) = (ui.visuals().dark_mode, ui.visuals().text_color());
                         for &(a, b) in &spans[rows] {
-                            ui.add(Label::new(RichText::new(&text[a..b]).monospace()).extend());
+                            ui.add(Label::new(crate::colorea::job(&text[a..b], lang, font.clone(), dark, plain)).extend());
                         }
                     });
                 }

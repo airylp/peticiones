@@ -13,6 +13,7 @@ mod icon;
 mod icons;
 mod import;
 mod model;
+mod colorea;
 mod store;
 mod update;
 mod vars;
