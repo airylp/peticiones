@@ -58,8 +58,13 @@ fn hidden(c: &mut Command) -> &mut Command {
 }
 
 /// De la respuesta JSON de `releases?per_page=1` (o `releases/latest`): tag de
-/// la primera versión y URL de su instalador de Windows (`…setup….exe`), si hay.
+/// la primera versión y URL de su instalador de Windows (`…setup….exe`), si hay;
+/// en la versión portable, la de su zip (`…windows-x86_64.zip`).
 fn parse_release(json: &str) -> Option<(String, Option<String>)> {
+    parse_release_for(json, crate::store::portable_dir().is_some())
+}
+
+fn parse_release_for(json: &str, portable: bool) -> Option<(String, Option<String>)> {
     let field = |from: &str, key: &str| -> Option<String> {
         let i = from.find(&format!("\"{key}\""))?;
         let rest = from[i + key.len() + 2..].trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?;
@@ -69,7 +74,9 @@ fn parse_release(json: &str) -> Option<(String, Option<String>)> {
     let mut rest = json;
     while let Some(i) = rest.find("\"browser_download_url\"") {
         let url = field(&rest[i..], "browser_download_url")?;
-        if url.contains(&format!("/download/{tag}/")) && url.to_ascii_lowercase().ends_with(".exe") && url.to_ascii_lowercase().contains("setup") {
+        let u = url.to_ascii_lowercase();
+        let wanted = if portable { u.ends_with("windows-x86_64.zip") } else { u.ends_with(".exe") && u.contains("setup") };
+        if url.contains(&format!("/download/{tag}/")) && wanted {
             return Some((tag, Some(url)));
         }
         rest = &rest[i + 1..];
@@ -189,7 +196,8 @@ impl Updater {
                 let new = match url {
                     None => Stage::Failed(t!("no hay instalador publicado").into()),
                     Some(url) => {
-                        let target = std::env::temp_dir().join("peticiones-setup.exe");
+                        // Portable: el zip nuevo, que se descomprime encima al cerrar (conserva `datos`).
+                        let target = std::env::temp_dir().join(if url.to_ascii_lowercase().ends_with(".zip") { "peticiones-portable.zip" } else { "peticiones-setup.exe" });
                         log.lock().unwrap().push(format!("GET {url}"));
                         ctx.request_repaint();
                         let mut paso = -1i64;
@@ -326,13 +334,25 @@ pub fn relaunch_after_exit(installed: &std::path::Path) -> std::io::Result<()> {
         // El instalador no abre peticiones en modo silencioso (`skipifsilent`): lo abre
         // este script al terminar, con la misma ruta (la instalación conserva la carpeta).
         let exe = std::env::current_exe().unwrap_or_default();
-        let ps = format!(
+        let zip = installed.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+        let ps = if zip {
+            // Portable: descomprimir encima de su carpeta (sobrescribe el .exe y las DLL;
+            // `datos` no se toca) y volver a abrirla.
+            let dir = exe.parent().map(|d| d.display().to_string()).unwrap_or_default();
+            format!(
+                "Wait-Process -Id {} -Timeout 30 -ErrorAction SilentlyContinue; Expand-Archive -LiteralPath '{f}' -DestinationPath '{d}' -Force; Remove-Item -LiteralPath '{f}' -ErrorAction SilentlyContinue; Start-Process -FilePath '{e}'",
+                std::process::id(),
+                f = installed.display().to_string().replace('\'', "''"),
+                d = dir.replace('\'', "''"),
+                e = exe.display().to_string().replace('\'', "''")
+            )
+        } else { format!(
             // Al terminar el instalador se borra (estaba en la carpeta temporal).
             "Wait-Process -Id {} -Timeout 30 -ErrorAction SilentlyContinue; Start-Process -Wait -FilePath '{f}' -ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/NORESTART'; Remove-Item -LiteralPath '{f}' -ErrorAction SilentlyContinue; Start-Process -FilePath '{e}'",
             std::process::id(),
             f = installed.display().to_string().replace('\'', "''"),
             e = exe.display().to_string().replace('\'', "''")
-        );
+        ) };
         let mut c = Command::new("powershell");
         c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-Command", &ps]);
         c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
@@ -401,6 +421,12 @@ mod tests {
             Some(("v0.2.0".into(), Some("https://github.com/airylp/peticiones/releases/download/v0.2.0/peticiones-0.2.0-setup.exe".into())))
         );
         assert_eq!(parse_release(r#"[{"tag_name":"v1","assets":[]}]"#), Some(("v1".into(), None)));
+        // Portable: el zip de Windows en vez del instalador.
+        let j2 = r#"[{"tag_name":"v0.2.0","assets":[
+            {"name":"peticiones-0.2.0-setup.exe","browser_download_url":"https://github.com/airylp/peticiones/releases/download/v0.2.0/peticiones-0.2.0-setup.exe"},
+            {"name":"peticiones-0.2.0-windows-x86_64.zip","browser_download_url":"https://github.com/airylp/peticiones/releases/download/v0.2.0/peticiones-0.2.0-windows-x86_64.zip"}]}]"#;
+        assert_eq!(parse_release_for(j2, true).and_then(|r| r.1).as_deref(), Some("https://github.com/airylp/peticiones/releases/download/v0.2.0/peticiones-0.2.0-windows-x86_64.zip"));
+        assert_eq!(parse_release_for(j2, false).and_then(|r| r.1).as_deref(), Some("https://github.com/airylp/peticiones/releases/download/v0.2.0/peticiones-0.2.0-setup.exe"));
         assert_eq!(parse_release("[]"), None);
     }
 

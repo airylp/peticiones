@@ -17,9 +17,24 @@ use std::path::{Path, PathBuf};
 
 pub const SPACE_FILE: &str = "espacio.toml";
 
-/// Carpeta de configuración: `~/Library/Application Support/peticiones`
-/// (macOS), `%APPDATA%\peticiones` (Windows) o `~/.config/peticiones`.
+/// Versión portable: carpeta `datos` junto al ejecutable (el zip de Windows la trae).
+/// Si existe, ajustes, secretos y tokens van ahí y viajan con el programa.
+pub fn portable_dir() -> Option<PathBuf> {
+    static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let d = std::env::current_exe().ok()?.parent()?.join("datos");
+        d.is_dir().then_some(d)
+    })
+    .clone()
+}
+
+/// Carpeta de configuración: `datos` junto al ejecutable (portable) o
+/// `~/Library/Application Support/peticiones` (macOS), `%APPDATA%\peticiones`
+/// (Windows) o `~/.config/peticiones`.
 pub fn config_dir() -> Option<PathBuf> {
+    if let Some(d) = portable_dir() {
+        return Some(d);
+    }
     let env = |k| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
     let base = if cfg!(target_os = "macos") {
         env("HOME").map(|h| h.join("Library/Application Support"))

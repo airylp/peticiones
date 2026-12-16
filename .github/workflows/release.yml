@@ -107,7 +107,10 @@ jobs:
           7z e mesa.7z -otarget\release -y x64\opengl32.dll x64\libgallium_wgl.dll
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force dist | Out-Null
-          Compress-Archive -Path target\release\peticiones.exe, target\release\opengl32.dll, target\release\libgallium_wgl.dll, windows\MESA.txt, README.md, LICENSE -DestinationPath "dist\peticiones-$env:VERSION-windows-x86_64.zip"
+          # Portable: la carpeta «datos» hace que ajustes, secretos y tokens se guarden junto al .exe.
+          New-Item -ItemType Directory -Force -Path datos | Out-Null
+          Set-Content -Path datos\LEEME.txt -Encoding UTF8 -Value "Esta carpeta hace portable a peticiones: los ajustes, las contraseñas y los tokens se guardan aquí (no en %APPDATA%). Llévala junto a peticiones.exe. Si la borras, peticiones usará %APPDATA%\peticiones."
+          Compress-Archive -Path target\release\peticiones.exe, target\release\opengl32.dll, target\release\libgallium_wgl.dll, windows\MESA.txt, README.md, LICENSE, datos -DestinationPath "dist\peticiones-$env:VERSION-windows-x86_64.zip"
           # Instalador (Inno Setup, windows/peticiones.iss): lo usan install.ps1 y el actualizador.
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
@@ -137,7 +140,7 @@ jobs:
           notes="Prototipo de peticiones: cliente HTTP/SOAP con espacios compartibles como carpetas.
 
           - **macOS** (Apple Silicon e Intel): descarga \`peticiones-*-macos-universal.zip\`, descomprímelo y mueve *Peticiones.app* a Aplicaciones. No está firmada: la primera vez usa clic derecho → Abrir, o \`xattr -dr com.apple.quarantine /Applications/Peticiones.app\`.
-          - **Windows** 10/11: abre \`peticiones-*-setup.exe\` (o, en PowerShell, \`irm https://raw.githubusercontent.com/airylp/peticiones/main/install.ps1 | iex\`). Versión portátil: \`peticiones-*-windows-x86_64.zip\`. SmartScreen: «Más información» → «Ejecutar de todas formas».
+          - **Windows** 10/11: abre \`peticiones-*-setup.exe\` (o, en PowerShell, \`irm https://raw.githubusercontent.com/airylp/peticiones/main/install.ps1 | iex\`). Versión portable (sin instalar; guarda sus datos en la carpeta \`datos\` junto al .exe y se actualiza sola): \`peticiones-*-windows-x86_64.zip\`. SmartScreen: «Más información» → «Ejecutar de todas formas».
           - **Linux** x86_64: \`tar xzf peticiones-*-linux-x86_64.tar.gz\` y ejecuta \`./peticiones\`."
           if gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber -R "$GITHUB_REPOSITORY"

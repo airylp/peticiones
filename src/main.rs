@@ -30,6 +30,11 @@ fn main() -> eframe::Result {
     let args: Vec<std::path::PathBuf> = std::env::args_os().skip(1).map(Into::into).collect();
     // Empaquetado: `peticiones --iconset carpeta` (macOS) y `peticiones --ico archivo.ico` (Windows).
     match args.first().and_then(|a| a.to_str()) {
+        // Dónde guarda ajustes, secretos y tokens (portable: `datos` junto al .exe).
+        Some("--carpeta-datos") => {
+            println!("{}", store::config_dir().map(|d| d.display().to_string()).unwrap_or_default());
+            return Ok(());
+        }
         Some("--iconset") => {
             let dir = args.get(1).cloned().unwrap_or_else(|| "peticiones.iconset".into());
             icon::write_iconset(&dir).expect("no se pudo escribir el iconset");
