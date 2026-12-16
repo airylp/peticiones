@@ -268,6 +268,19 @@ pub struct Request {
     pub auth: Auth,
     #[serde(rename = "notas", default, skip_serializing_if = "String::is_empty")]
     pub notes: String,
+    /// Textos con nombre (un XML, un JSON…) que se usan como `{{nombre}}` o,
+    /// codificados al enviar, como `{{$base64(nombre)}}`.
+    #[serde(rename = "textos", default, skip_serializing_if = "Vec::is_empty")]
+    pub texts: Vec<Fragment>,
+}
+
+/// Texto con nombre de una petición (pestaña «Textos»).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Fragment {
+    #[serde(rename = "nombre", default)]
+    pub name: String,
+    #[serde(rename = "texto", default)]
+    pub text: String,
 }
 
 fn get() -> String {
@@ -276,7 +289,7 @@ fn get() -> String {
 
 impl Default for Request {
     fn default() -> Self {
-        Request { name: String::new(), method: get(), url: String::new(), params: vec![], headers: vec![], body: Body::default(), auth: Auth::Inherit, notes: String::new() }
+        Request { name: String::new(), method: get(), url: String::new(), params: vec![], headers: vec![], body: Body::default(), auth: Auth::Inherit, notes: String::new(), texts: vec![] }
     }
 }
 

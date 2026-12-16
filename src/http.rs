@@ -146,6 +146,18 @@ fn resolve_auth(a: &Auth, scope: &Scope, missing: &mut Vec<String>) -> Auth {
 
 /// Resuelve todo lo que no necesita red.
 pub fn prepare(req: &Request, space: &SpaceFile, scope: &Scope) -> Prepared {
+    // Los textos de la petición («Textos») se usan como variables: {{nombre}}, {{$base64(nombre)}}.
+    let with_texts;
+    let scope = if req.texts.is_empty() {
+        scope
+    } else {
+        let mut s = scope.clone();
+        for f in req.texts.iter().filter(|f| !f.name.trim().is_empty()) {
+            s.values.insert(f.name.trim().to_string(), f.text.clone());
+        }
+        with_texts = s;
+        &with_texts
+    };
     let mut missing = Vec::new();
     let mut url = fix_url(&scope.apply(&req.url, &mut missing));
     let params = active(&req.params, scope, &mut missing);

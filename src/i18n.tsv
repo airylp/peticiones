@@ -343,3 +343,15 @@ tenant: id, dominio o common	tenant: id, domain or common	tenant : id, domaine o
 {n} s	{n} s	{n} s
 Token obtenido y guardado: las peticiones lo usan solas.	Token obtained and saved: requests use it automatically.	Jeton obtenu et enregistré : les requêtes l'utilisent automatiquement.
 No se pudo obtener: {e}	Could not get it: {e}	Impossible de l'obtenir : {e}
+Añadir texto	Add text	Ajouter un texte
+Base64: {n} caracteres · {inicio}…	Base64: {n} characters · {inicio}…	Base64 : {n} caractères · {inicio}…
+Convertir	Convert	Convertir
+Copiar la referencia para pegarla en el cuerpo	Copy the reference to paste it in the body	Copier la référence pour la coller dans le corps
+Desde Base64:	From Base64:	Depuis Base64 :
+Escribe aquí un XML (o cualquier texto) y ponlo en el cuerpo, la URL o una cabecera con {{$base64(nombre)}}: se codifica en cada envío, con sus {{variables}} ya sustituidas. {{nombre}} lo pone tal cual.	Write an XML (or any text) here and put it in the body, URL or a header with {{$base64(nombre)}}: it is encoded on every send, with its {{variables}} already replaced. {{nombre}} puts it as is.	Écrivez ici un XML (ou n'importe quel texte) et placez-le dans le corps, l'URL ou un en-tête avec {{$base64(nombre)}} : il est encodé à chaque envoi, avec ses {{variables}} déjà remplacées. {{nombre}} le met tel quel.
+Quitar este texto	Remove this text	Retirer ce texte
+Textos	Texts	Textes
+pega aquí un valor en Base64 para editarlo como texto	paste a Base64 value here to edit it as text	collez ici une valeur Base64 pour la modifier comme texte
+{tipo} bien formado	{tipo} well-formed	{tipo} bien formé
+{tipo}: línea {l}, columna {c}: {m}	{tipo}: line {l}, column {c}: {m}	{tipo} : ligne {l}, colonne {c} : {m}
+✖ no es Base64 de un texto UTF-8	✖ not Base64 of UTF-8 text	✖ ce n'est pas du Base64 d'un texte UTF-8

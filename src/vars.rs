@@ -2,7 +2,9 @@
 //!
 //! Orden de búsqueda: entorno elegido → variables del espacio. Los valores
 //! secretos salen del archivo local de secretos. Variables dinámicas:
-//! `{{$uuid}}`, `{{$timestamp}}` (segundos Unix) y `{{$isoTimestamp}}`.
+//! `{{$uuid}}`, `{{$timestamp}}` (segundos Unix) y `{{$isoTimestamp}}`. Funciones:
+//! `{{$base64(nombre)}}` y `{{$base64url(nombre)}}` = el valor de `nombre` (variable o
+//! texto de la petición, ya con sus variables) codificado al enviar.
 
 use crate::model::SpaceFile;
 use crate::store::Secrets;
@@ -51,6 +53,26 @@ impl Scope {
                 return out;
             };
             let name = after[..j].trim();
+            // $base64(x) / $base64url(x): el valor de x (con sus variables) codificado.
+            if let Some((func, arg)) = name.strip_suffix(')').and_then(|n| n.split_once('(')).filter(|(f, _)| matches!(f.trim(), "$base64" | "$base64url")) {
+                let arg = arg.trim();
+                match self.lookup(arg) {
+                    Some(v) => {
+                        let plain = if depth < 5 { self.apply_depth(&v, missing, depth + 1) } else { v };
+                        use base64::Engine as _;
+                        let e = if func.trim() == "$base64" { base64::engine::general_purpose::STANDARD.encode(plain) } else { base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(plain) };
+                        out.push_str(&e);
+                    }
+                    None => {
+                        if !missing.iter().any(|m| m == arg) {
+                            missing.push(arg.to_string());
+                        }
+                        out.push_str(&rest[i..i + 2 + j + 2]);
+                    }
+                }
+                rest = &after[j + 2..];
+                continue;
+            }
             match self.lookup(name) {
                 Some(v) if depth < 5 => out.push_str(&self.apply_depth(&v, missing, depth + 1)),
                 Some(v) => out.push_str(&v),
@@ -128,6 +150,20 @@ mod tests {
         let s = Scope::new(&space, None, &sec);
         assert_eq!(s.apply("{{base}}", &mut miss), "http://a");
         assert_eq!(s.apply("{{$uuid}}", &mut miss).len(), 36);
+    }
+
+    #[test]
+    fn base64_de_un_texto_con_variables() {
+        let space = SpaceFile { vars: vec![Var { name: "id".into(), value: "42".into(), secret: false }], ..Default::default() };
+        let mut s = Scope::new(&space, None, &Secrets::default());
+        s.values.insert("xml".into(), "<a id=\"{{id}}\">ñ</a>".into());
+        let mut miss = vec![];
+        // «<a id="42">ñ</a>» en Base64 (UTF-8).
+        assert_eq!(s.apply(r#"{"doc":"{{$base64(xml)}}"}"#, &mut miss), r#"{"doc":"PGEgaWQ9IjQyIj7DsTwvYT4="}"#);
+        assert_eq!(s.apply("{{ $base64url( xml ) }}", &mut miss), "PGEgaWQ9IjQyIj7DsTwvYT4");
+        assert!(miss.is_empty());
+        assert_eq!(s.apply("{{$base64(nada)}}", &mut miss), "{{$base64(nada)}}");
+        assert_eq!(miss, vec!["nada"]);
     }
 
     #[test]

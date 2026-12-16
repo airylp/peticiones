@@ -58,6 +58,7 @@ enum ReqTab {
     Headers,
     Body,
     Auth,
+    Texts,
     Notes,
 }
 
@@ -398,6 +399,121 @@ fn auth_editor(ui: &mut Ui, a: &mut Auth, for_space: bool) -> bool {
     if !matches!(a, Auth::Inherit | Auth::None) {
         ui.add_space(6.0);
         ui.weak(hint);
+    }
+    changed
+}
+
+/// Estado de un texto: XML/JSON bien formado o no (se calcula al cambiar, no en cada fotograma).
+fn text_check(text: &str) -> Option<(bool, String)> {
+    let t = text.trim_start();
+    let r = if t.starts_with('<') {
+        Some((beautify::format_xml(text, "  ", false), "XML"))
+    } else if t.starts_with('{') || t.starts_with('[') {
+        Some((beautify::format_json(text, "  "), "JSON"))
+    } else {
+        None
+    };
+    r.map(|(r, kind)| match r {
+        Ok(_) => (true, tf!("{tipo} bien formado", tipo = kind)),
+        Err(e) => {
+            let (l, c) = beautify::line_col(text, e.pos);
+            (false, tf!("{tipo}: línea {l}, columna {c}: {m}", tipo = kind, l = l, c = c, m = e.msg))
+        }
+    })
+}
+
+/// Pestaña «Textos»: textos con nombre que se usan como `{{nombre}}` o codificados
+/// al enviar con `{{$base64(nombre)}}` (por ejemplo un XML dentro de un JSON).
+fn texts_editor(ui: &mut Ui, texts: &mut Vec<crate::model::Fragment>) -> bool {
+    use base64::Engine as _;
+    let mut changed = false;
+    ui.weak(t!("Escribe aquí un XML (o cualquier texto) y ponlo en el cuerpo, la URL o una cabecera con {{$base64(nombre)}}: se codifica en cada envío, con sus {{variables}} ya sustituidas. {{nombre}} lo pone tal cual."));
+    ui.add_space(6.0);
+    let mut remove = None;
+    for (k, f) in texts.iter_mut().enumerate() {
+        crate::estilo::tarjeta(ui, "", |ui| {
+            ui.horizontal(|ui| {
+                ui.label(t!("Nombre"));
+                changed |= ui.add(TextEdit::singleline(&mut f.name).desired_width(140.0).font(TextStyle::Monospace)).changed();
+                let name = f.name.trim().to_string();
+                let refb64 = format!("{{{{$base64({name})}}}}");
+                if ui.add_enabled(!name.is_empty(), Button::new(RichText::new(&refb64).monospace())).on_hover_text(t!("Copiar la referencia para pegarla en el cuerpo")).clicked() {
+                    ui.ctx().copy_text(refb64.clone());
+                }
+                if ui.add_enabled(!f.text.trim().is_empty(), Button::new(t!("Formatear"))).clicked() {
+                    let t = f.text.trim_start();
+                    let r = if t.starts_with('<') { beautify::format_xml(&f.text, "  ", false).ok() } else { beautify::format_json(&f.text, "  ").ok() };
+                    if let Some(r) = r {
+                        f.text = r;
+                        changed = true;
+                    }
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.add(IconButton::new(Icon::Trash, Tone::Neutral).small()).on_hover_text(t!("Quitar este texto")).clicked() {
+                        remove = Some(k);
+                    }
+                });
+            });
+            // Traer un Base64 que ya se tenga (por ejemplo el valor actual del JSON) como texto.
+            ui.horizontal(|ui| {
+                let id = ui.make_persistent_id(("texto_b64", k));
+                let mut b64 = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_default();
+                ui.weak(t!("Desde Base64:"));
+                ui.add(TextEdit::singleline(&mut b64).hint_text(t!("pega aquí un valor en Base64 para editarlo como texto")).desired_width(ui.available_width() - 110.0).font(TextStyle::Monospace));
+                if ui.add_enabled(!b64.trim().is_empty(), Button::new(t!("Convertir"))).clicked() {
+                    let clean: String = b64.chars().filter(|c| !c.is_whitespace()).collect();
+                    let clean = clean.trim_end_matches('=');
+                    let bytes = base64::engine::general_purpose::STANDARD_NO_PAD.decode(clean).or_else(|_| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(clean));
+                    match bytes.ok().and_then(|b| String::from_utf8(b).ok()) {
+                        Some(t) => {
+                            f.text = t;
+                            b64.clear();
+                            changed = true;
+                        }
+                        None => b64 = t!("✖ no es Base64 de un texto UTF-8").to_string(),
+                    }
+                }
+                ui.data_mut(|d| d.insert_temp(id, b64));
+            });
+            let r = ui.add(TextEdit::multiline(&mut f.text).code_editor().desired_rows(10).desired_width(f32::INFINITY));
+            changed |= r.changed();
+            // Estado: bien formado y cuánto ocupa en Base64 (sin las variables, que se ponen al enviar).
+            let id = ui.make_persistent_id(("texto_estado", k));
+            let cached = ui.data_mut(|d| d.get_temp::<(u64, Option<(bool, String)>)>(id));
+            let sig = {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                f.text.hash(&mut h);
+                h.finish()
+            };
+            let check = match cached {
+                Some((s, c)) if s == sig => c,
+                _ => {
+                    let c = text_check(&f.text);
+                    ui.data_mut(|d| d.insert_temp(id, (sig, c.clone())));
+                    c
+                }
+            };
+            ui.horizontal_wrapped(|ui| {
+                if let Some((ok, m)) = &check {
+                    let col = if *ok { crate::estilo::color_tipo(ui, crate::estilo::Tipo::Exito) } else { ui.visuals().error_fg_color };
+                    ui.colored_label(col, if *ok { format!("✔ {m}") } else { format!("✖ {m}") });
+                    ui.add_space(10.0);
+                }
+                let n = f.text.len();
+                let head: String = base64::engine::general_purpose::STANDARD.encode(&f.text.as_bytes()[..n.min(30)]).chars().take(40).collect();
+                ui.weak(tf!("Base64: {n} caracteres · {inicio}…", n = n.div_ceil(3) * 4, inicio = head));
+            });
+        });
+    }
+    if let Some(k) = remove {
+        texts.remove(k);
+        changed = true;
+    }
+    if ui.add(IconButton::new(Icon::Plus, Tone::File).label(t!("Añadir texto"))).clicked() {
+        let name = if texts.iter().any(|f| f.name == "xml") { format!("texto{}", texts.len() + 1) } else { "xml".to_string() };
+        texts.push(crate::model::Fragment { name, text: String::new() });
+        changed = true;
     }
     changed
 }
@@ -1217,11 +1333,12 @@ impl App {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 let n = |v: &Vec<Pair>| v.iter().filter(|p| p.enabled && !p.name.is_empty()).count();
-                let tabs: [(ReqTab, String); 5] = [
+                let tabs: [(ReqTab, String); 6] = [
                     (ReqTab::Params, with_count(t!("Parámetros"), n(&t.req.params))),
                     (ReqTab::Headers, with_count(t!("Cabeceras"), n(&t.req.headers))),
                     (ReqTab::Body, if t.req.body.kind == BodyKind::None { t!("Cuerpo").to_string() } else { format!("{} · {}", t!("Cuerpo"), t.req.body.kind.label()) }),
                     (ReqTab::Auth, format!("{} · {}", t!("Autenticación"), t.req.auth.label())),
+                    (ReqTab::Texts, with_count(t!("Textos"), t.req.texts.len())),
                     (ReqTab::Notes, t!("Notas").to_string()),
                 ];
                 for (k, label) in tabs {
@@ -1229,8 +1346,8 @@ impl App {
                 }
             });
             ui.separator();
-            // Auth con OAuth: más alto (formulario + token).
-            let share = if t.sub == ReqTab::Auth && oauth.is_some() { 0.7 } else { 0.45 };
+            // Auth con OAuth (formulario + token) y Textos (editor): más alto.
+            let share = if (t.sub == ReqTab::Auth && oauth.is_some()) || t.sub == ReqTab::Texts { 0.7 } else { 0.45 };
             let max_h = (ui.available_height() * share).max(120.0);
             ScrollArea::vertical().id_salt("reqbody").max_height(max_h).auto_shrink([false, true]).show(ui, |ui| match t.sub {
                 ReqTab::Params => {
@@ -1294,6 +1411,9 @@ impl App {
                     }
                     None => changed |= auth_editor(ui, &mut t.req.auth, false),
                 },
+                ReqTab::Texts => {
+                    changed |= texts_editor(ui, &mut t.req.texts);
+                }
                 ReqTab::Notes => {
                     changed |= ui.add(TextEdit::multiline(&mut t.req.notes).desired_rows(6).desired_width(f32::INFINITY).hint_text(t!("Descripción, ejemplos, enlaces…"))).changed();
                 }
@@ -2030,6 +2150,7 @@ impl App {
                     "cuerpo" => ReqTab::Body,
                     "auth" => ReqTab::Auth,
                     "notas" => ReqTab::Notes,
+                    "textos" => ReqTab::Texts,
                     _ => ReqTab::Params,
                 };
             }
