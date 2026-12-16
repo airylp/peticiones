@@ -362,3 +362,9 @@ Editar en una ventana grande	Edit in a large window	Modifier dans une grande fen
 Nombre de la petición	Request name	Nom de la requête
 Notas · {nombre}	Notes · {nombre}	Notes · {nombre}
 Texto «{texto}» · {nombre}	Text “{texto}” · {nombre}	Texte « {texto} » · {nombre}
+Copiar cuerpo	Copy body	Copier le corps
+Cuerpo · {tam}	Body · {tam}	Corps · {tam}
+La autenticación {tipo} se añade al enviar.	{tipo} authentication is added when sending.	L'authentification {tipo} est ajoutée à l'envoi.
+Sin cuerpo.	No body.	Pas de corps.
+Variables sin valor (se enviarían tal cual): {v}	Variables without a value (would be sent as is): {v}	Variables sans valeur (envoyées telles quelles) : {v}
+Vista previa	Preview	Aperçu

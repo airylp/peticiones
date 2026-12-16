@@ -59,6 +59,7 @@ enum ReqTab {
     Body,
     Auth,
     Texts,
+    Preview,
     Notes,
 }
 
@@ -403,6 +404,62 @@ fn auth_editor(ui: &mut Ui, a: &mut Auth, for_space: bool) -> bool {
         ui.weak(hint);
     }
     changed
+}
+
+/// Pestaña «Vista previa»: la petición tal como se enviaría (sin enviarla).
+fn preview_ui(ui: &mut Ui, p: &http::Prepared, auth: &Auth) {
+    if !p.missing.is_empty() {
+        crate::estilo::alerta(ui, crate::estilo::Tipo::Aviso, &tf!("Variables sin valor (se enviarían tal cual): {v}", v = p.missing.join(", ")));
+        ui.add_space(4.0);
+    }
+    let body = String::from_utf8_lossy(&p.body).into_owned();
+    ui.horizontal(|ui| {
+        let dark = ui.visuals().dark_mode;
+        ui.label(RichText::new(&p.method).monospace().strong().color(method_color(&p.method, dark)));
+        ui.add(Label::new(RichText::new(&p.url).monospace()).truncate().selectable(true)).on_hover_text(&p.url);
+    });
+    ui.horizontal(|ui| {
+        if ui.add_enabled(!body.is_empty(), Button::new(t!("Copiar cuerpo"))).clicked() {
+            ui.ctx().copy_text(body.clone());
+        }
+        if ui.button(t!("Copiar como curl")).clicked() {
+            ui.ctx().copy_text(http::to_curl(p));
+        }
+        // OAuth y Digest necesitan red: su cabecera se pone al enviar.
+        let pending = match auth {
+            Auth::OAuth2(_) => Some("OAuth 2.0"),
+            Auth::Digest { .. } => Some("Digest"),
+            _ => match &p.auth {
+                Auth::OAuth2(_) => Some("OAuth 2.0"),
+                Auth::Digest { .. } => Some("Digest"),
+                _ => None,
+            },
+        };
+        if let Some(a) = pending {
+            ui.weak(tf!("La autenticación {tipo} se añade al enviar.", tipo = a));
+        }
+    });
+    ui.add_space(4.0);
+    if !p.headers.is_empty() {
+        CollapsingHeader::new(with_count(t!("Cabeceras"), p.headers.len())).id_salt("vista_cabeceras").default_open(true).show(ui, |ui| {
+            Grid::new("vista_cab").num_columns(2).spacing([12.0, 2.0]).striped(true).show(ui, |ui| {
+                for (k, v) in &p.headers {
+                    ui.label(RichText::new(k).monospace().strong());
+                    ui.add(Label::new(RichText::new(v).monospace()).wrap().selectable(true));
+                    ui.end_row();
+                }
+            });
+        });
+    }
+    if body.is_empty() {
+        ui.weak(t!("Sin cuerpo."));
+        return;
+    }
+    ui.label(RichText::new(tf!("Cuerpo · {tam}", tam = fmt_size(p.body.len()))).strong());
+    let lang = crate::colorea::detect(&body);
+    let mut lay = |ui: &Ui, buf: &dyn TextBuffer, wrap: f32| crate::colorea::layout(ui, buf.as_str(), lang, wrap);
+    let mut shown = body.as_str();
+    ui.add(TextEdit::multiline(&mut shown).code_editor().desired_width(f32::INFINITY).layouter(&mut lay));
 }
 
 /// Campo que se edita en grande («Ampliar»).
@@ -1338,6 +1395,11 @@ impl App {
                     _ => None,
                 }
             });
+        // «Vista previa»: lo que se enviaría, con variables, secretos y {{$base64(…)}} ya resueltos.
+        let preview = (self.tabs[i].sub == ReqTab::Preview)
+            .then(|| self.space_of(&self.tabs[i].space))
+            .flatten()
+            .map(|si| http::prepare(&clean(&self.tabs[i].req), &self.spaces[si].file, &self.spaces[si].scope()));
         let mut token_act = None;
         let mut big: Option<Big> = None;
         let split = self.session.split.unwrap_or(0.45);
@@ -1398,13 +1460,14 @@ impl App {
             ui.set_height(editor_h - 20.0);
             ui.horizontal(|ui| {
                 let n = |v: &Vec<Pair>| v.iter().filter(|p| p.enabled && !p.name.is_empty()).count();
-                let tabs: [(ReqTab, String); 6] = [
+                let tabs: [(ReqTab, String); 7] = [
                     (ReqTab::Params, with_count(t!("Parámetros"), n(&t.req.params))),
                     (ReqTab::Headers, with_count(t!("Cabeceras"), n(&t.req.headers))),
                     (ReqTab::Body, if t.req.body.kind == BodyKind::None { t!("Cuerpo").to_string() } else { format!("{} · {}", t!("Cuerpo"), t.req.body.kind.label()) }),
                     (ReqTab::Auth, format!("{} · {}", t!("Autenticación"), t.req.auth.label())),
                     (ReqTab::Texts, with_count(t!("Textos"), t.req.texts.len())),
                     (ReqTab::Notes, t!("Notas").to_string()),
+                    (ReqTab::Preview, t!("Vista previa").to_string()),
                 ];
                 for (k, label) in tabs {
                     ui.selectable_value(&mut t.sub, k, label);
@@ -1494,6 +1557,11 @@ impl App {
                     changed |= c;
                     if let Some(k) = b {
                         big = Some(Big::Text(k));
+                    }
+                }
+                ReqTab::Preview => {
+                    if let Some(p) = &preview {
+                        preview_ui(ui, p, &t.req.auth);
                     }
                 }
                 ReqTab::Notes => {
@@ -2294,6 +2362,7 @@ impl App {
                     "auth" => ReqTab::Auth,
                     "notas" => ReqTab::Notes,
                     "textos" => ReqTab::Texts,
+                    "vista" => ReqTab::Preview,
                     _ => ReqTab::Params,
                 };
             }
