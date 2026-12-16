@@ -355,3 +355,10 @@ pega aquí un valor en Base64 para editarlo como texto	paste a Base64 value here
 {tipo} bien formado	{tipo} well-formed	{tipo} bien formé
 {tipo}: línea {l}, columna {c}: {m}	{tipo}: line {l}, column {c}: {m}	{tipo} : ligne {l}, colonne {c} : {m}
 ✖ no es Base64 de un texto UTF-8	✖ not Base64 of UTF-8 text	✖ ce n'est pas du Base64 d'un texte UTF-8
+Ampliar	Enlarge	Agrandir
+Arrastrar: cambiar el alto · Doble clic: reparto inicial	Drag: change the height · Double click: initial split	Glisser : changer la hauteur · Double clic : répartition initiale
+Cuerpo · {nombre}	Body · {nombre}	Corps · {nombre}
+Editar en una ventana grande	Edit in a large window	Modifier dans une grande fenêtre
+Nombre de la petición	Request name	Nom de la requête
+Notas · {nombre}	Notes · {nombre}	Notes · {nombre}
+Texto «{texto}» · {nombre}	Text “{texto}” · {nombre}	Texte « {texto} » · {nombre}

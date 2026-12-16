@@ -259,6 +259,9 @@ pub struct Session {
     /// Avisar de versiones nuevas (mira GitHub al abrir y cada 6 horas); `None` = sí.
     #[serde(rename = "buscar_actualizaciones", default, skip_serializing_if = "Option::is_none")]
     pub check_updates: Option<bool>,
+    /// Parte del alto para el editor de la petición (el resto, la respuesta); `None` = 45 %.
+    #[serde(rename = "division", default, skip_serializing_if = "Option::is_none")]
+    pub split: Option<f32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

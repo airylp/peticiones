@@ -580,6 +580,9 @@ pub fn aplicar(ctx: &Context) {
             }
             s.visuals.window_corner_radius = CornerRadius::same(10);
             s.visuals.menu_corner_radius = CornerRadius::same(8);
+            // Bordes de paneles y ventanas fáciles de agarrar (egui trae 3 px: costaba atinar).
+            s.interaction.resize_grab_radius_side = 7.0;
+            s.interaction.resize_grab_radius_corner = 12.0;
             s.spacing.button_padding = vec2(6.0, 2.0);
             s.spacing.item_spacing = vec2(8.0, 5.0);
             // Acento: selección, casillas marcadas y enlaces con el color de la app.

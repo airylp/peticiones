@@ -188,6 +188,8 @@ pub struct App {
     frames: u32,
     /// Ventana «Acerca de» y textura del logotipo.
     show_about: bool,
+    /// Campo de texto abierto en grande («Ampliar»): (pestaña, cuál).
+    big: Option<(usize, Big)>,
     logo: Option<TextureHandle>,
     /// Ventana «Atajos de teclado».
     show_keys: bool,
@@ -403,6 +405,47 @@ fn auth_editor(ui: &mut Ui, a: &mut Auth, for_space: bool) -> bool {
     changed
 }
 
+/// Campo que se edita en grande («Ampliar»).
+#[derive(Clone, Copy, PartialEq)]
+enum Big {
+    Body,
+    Notes,
+    Text(usize),
+}
+
+/// Sección con fondo de tarjeta, borde y esquinas redondeadas (como `rounded-lg border p-3`).
+fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let p = crate::estilo::Paleta::de(ui);
+    Frame::new().fill(p.tarjeta).stroke(Stroke::new(1.0, p.borde)).corner_radius(10.0).inner_margin(Margin::symmetric(12, 10)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        add(ui)
+    })
+    .inner
+}
+
+/// Botón pequeño «Ampliar» (abre el campo en una ventana grande).
+fn enlarge_button(ui: &mut Ui) -> bool {
+    ui.add(IconButton::new(Icon::Detach, Tone::Neutral).label(t!("Ampliar")).small()).on_hover_text(t!("Editar en una ventana grande")).clicked()
+}
+
+/// Separador que se arrastra entre dos zonas (en vertical): devuelve el desplazamiento
+/// y si se pidió volver al reparto inicial (doble clic).
+fn splitter(ui: &mut Ui, id: &str) -> (f32, bool) {
+    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 14.0), Sense::click_and_drag());
+    let r = r.on_hover_cursor(CursorIcon::ResizeVertical).on_hover_text(t!("Arrastrar: cambiar el alto · Doble clic: reparto inicial"));
+    let _ = id;
+    let p = crate::estilo::Paleta::de(ui);
+    let hot = r.hovered() || r.dragged();
+    let c = if hot { crate::estilo::acento() } else { p.borde_fuerte };
+    // Agarradera: una pastilla en el centro, más marcada bajo el ratón.
+    let grip = Rect::from_center_size(rect.center(), vec2(if hot { 56.0 } else { 40.0 }, 4.0));
+    if hot {
+        ui.painter().hline(rect.x_range().shrink(4.0), rect.center().y, Stroke::new(1.0, c.gamma_multiply(0.5)));
+    }
+    ui.painter().rect_filled(grip, 2.0, c);
+    (if r.dragged() { r.drag_delta().y } else { 0.0 }, r.double_clicked())
+}
+
 /// Estado de un texto: XML/JSON bien formado o no (se calcula al cambiar, no en cada fotograma).
 fn text_check(text: &str) -> Option<(bool, String)> {
     let t = text.trim_start();
@@ -424,12 +467,13 @@ fn text_check(text: &str) -> Option<(bool, String)> {
 
 /// Pestaña «Textos»: textos con nombre que se usan como `{{nombre}}` o codificados
 /// al enviar con `{{$base64(nombre)}}` (por ejemplo un XML dentro de un JSON).
-fn texts_editor(ui: &mut Ui, texts: &mut Vec<crate::model::Fragment>) -> bool {
+fn texts_editor(ui: &mut Ui, texts: &mut Vec<crate::model::Fragment>) -> (bool, Option<usize>) {
     use base64::Engine as _;
     let mut changed = false;
     ui.weak(t!("Escribe aquí un XML (o cualquier texto) y ponlo en el cuerpo, la URL o una cabecera con {{$base64(nombre)}}: se codifica en cada envío, con sus {{variables}} ya sustituidas. {{nombre}} lo pone tal cual."));
     ui.add_space(6.0);
     let mut remove = None;
+    let mut enlarge = None;
     for (k, f) in texts.iter_mut().enumerate() {
         crate::estilo::tarjeta(ui, "", |ui| {
             ui.horizontal(|ui| {
@@ -447,6 +491,9 @@ fn texts_editor(ui: &mut Ui, texts: &mut Vec<crate::model::Fragment>) -> bool {
                         f.text = r;
                         changed = true;
                     }
+                }
+                if enlarge_button(ui) {
+                    enlarge = Some(k);
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui.add(IconButton::new(Icon::Trash, Tone::Neutral).small()).on_hover_text(t!("Quitar este texto")).clicked() {
@@ -515,7 +562,7 @@ fn texts_editor(ui: &mut Ui, texts: &mut Vec<crate::model::Fragment>) -> bool {
         texts.push(crate::model::Fragment { name, text: String::new() });
         changed = true;
     }
-    changed
+    (changed, enlarge)
 }
 
 /// Lo que hace el panel del token.
@@ -698,6 +745,7 @@ impl App {
             screenshot,
             frames: 0,
             show_about: false,
+            big: None,
             logo: None,
             show_keys: false,
             updater: None,
@@ -1122,7 +1170,12 @@ impl App {
         let mut dialog = None;
         let mut reveal = None;
         let mut settings = None;
+        // Fondo claro y homogéneo para el árbol (como las listas de conector y buscador).
+        ui.add_space(4.0);
+        let pal = crate::estilo::Paleta::de(ui);
+        ui.painter().rect(ui.available_rect_before_wrap(), 6.0, pal.tarjeta, Stroke::new(1.0, pal.borde), StrokeKind::Inside);
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            ui.add_space(4.0);
             if self.spaces.is_empty() {
                 ui.add_space(20.0);
                 ui.vertical_centered(|ui| {
@@ -1284,11 +1337,15 @@ impl App {
                 }
             });
         let mut token_act = None;
+        let mut big: Option<Big> = None;
+        let split = self.session.split.unwrap_or(0.45);
+        let area_h: f32;
         {
             let t = &mut self.tabs[i];
+            card(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(t!("Nombre"));
-                changed |= ui.add(TextEdit::singleline(&mut t.req.name).desired_width(280.0)).changed();
+                // Nombre de la petición como título editable.
+                changed |= ui.add(TextEdit::singleline(&mut t.req.name).hint_text(t!("Nombre de la petición")).font(FontId::proportional(16.0)).frame(Frame::NONE).desired_width(360.0)).changed();
                 if let Some(e) = &t.save_error {
                     ui.colored_label(ui.visuals().error_fg_color, tf!("No se pudo guardar: {e}", e = e));
                 }
@@ -1325,12 +1382,18 @@ impl App {
                     do_send = true;
                 }
                 let _ = send_w;
-                let b = ui.add_enabled(!busy, IconButton::new(Icon::Send, Tone::Live).label(if busy { t!("Enviando…") } else { t!("Enviar") }).framed());
+                let b = ui.add_enabled(!busy, IconButton::new(Icon::Send, Tone::Live).label(if busy { t!("Enviando…") } else { t!("Enviar") }).primary());
                 if b.on_hover_text("Ctrl+Enter").clicked() {
                     do_send = true;
                 }
             });
-            ui.add_space(4.0);
+            });
+            ui.add_space(8.0);
+            // Alto para el editor (el resto, la respuesta): se cambia con el separador.
+            area_h = ui.available_height();
+            let editor_h = (area_h * split).clamp(150.0, (area_h - 170.0).max(150.0));
+            card(ui, |ui| {
+            ui.set_height(editor_h - 20.0);
             ui.horizontal(|ui| {
                 let n = |v: &Vec<Pair>| v.iter().filter(|p| p.enabled && !p.name.is_empty()).count();
                 let tabs: [(ReqTab, String); 6] = [
@@ -1346,10 +1409,10 @@ impl App {
                 }
             });
             ui.separator();
-            // Auth con OAuth (formulario + token) y Textos (editor): más alto.
-            let share = if (t.sub == ReqTab::Auth && oauth.is_some()) || t.sub == ReqTab::Texts { 0.7 } else { 0.45 };
-            let max_h = (ui.available_height() * share).max(120.0);
-            ScrollArea::vertical().id_salt("reqbody").max_height(max_h).auto_shrink([false, true]).show(ui, |ui| match t.sub {
+            let max_h = ui.available_height().max(60.0);
+            // Alto para los editores de texto grandes (cuerpo, notas): lo que queda menos sus botones.
+            let text_rows = (((max_h - 70.0) / ui.text_style_height(&TextStyle::Monospace)).floor() as usize).max(4);
+            ScrollArea::vertical().id_salt("reqbody").max_height(max_h).min_scrolled_height(max_h).auto_shrink([false, false]).show(ui, |ui| match t.sub {
                 ReqTab::Params => {
                     changed |= pairs_editor(ui, "params", &mut t.req.params, t!("parámetro"), t!("valor"));
                 }
@@ -1380,7 +1443,14 @@ impl App {
                             changed |= pairs_editor(ui, "form", &mut t.req.body.fields, t!("campo"), t!("valor"));
                         }
                         k => {
-                            if matches!(k, BodyKind::Json | BodyKind::Xml | BodyKind::Soap11 | BodyKind::Soap12) && ui.add(IconButton::new(Icon::Sparkle, Tone::Tool).label(t!("Formatear")).small()).clicked() {
+                            let mut fmt = false;
+                            ui.horizontal(|ui| {
+                                fmt = matches!(k, BodyKind::Json | BodyKind::Xml | BodyKind::Soap11 | BodyKind::Soap12) && ui.add(IconButton::new(Icon::Sparkle, Tone::Tool).label(t!("Formatear")).small()).clicked();
+                                if enlarge_button(ui) {
+                                    big = Some(Big::Body);
+                                }
+                            });
+                            if fmt {
                                 let r = if k == BodyKind::Json { beautify::format_json(&t.req.body.text, "  ") } else { beautify::format_xml(&t.req.body.text, "  ", false) };
                                 match r {
                                     Ok(s) => {
@@ -1393,7 +1463,7 @@ impl App {
                                     }
                                 }
                             }
-                            changed |= ui.add(TextEdit::multiline(&mut t.req.body.text).code_editor().desired_rows(10).desired_width(f32::INFINITY)).changed();
+                            changed |= ui.add(TextEdit::multiline(&mut t.req.body.text).code_editor().desired_rows(text_rows).desired_width(f32::INFINITY)).changed();
                         }
                     }
                 }
@@ -1412,11 +1482,19 @@ impl App {
                     None => changed |= auth_editor(ui, &mut t.req.auth, false),
                 },
                 ReqTab::Texts => {
-                    changed |= texts_editor(ui, &mut t.req.texts);
+                    let (c, b) = texts_editor(ui, &mut t.req.texts);
+                    changed |= c;
+                    if let Some(k) = b {
+                        big = Some(Big::Text(k));
+                    }
                 }
                 ReqTab::Notes => {
-                    changed |= ui.add(TextEdit::multiline(&mut t.req.notes).desired_rows(6).desired_width(f32::INFINITY).hint_text(t!("Descripción, ejemplos, enlaces…"))).changed();
+                    if enlarge_button(ui) {
+                        big = Some(Big::Notes);
+                    }
+                    changed |= ui.add(TextEdit::multiline(&mut t.req.notes).desired_rows(text_rows).desired_width(f32::INFINITY).hint_text(t!("Descripción, ejemplos, enlaces…"))).changed();
                 }
+            });
             });
             if changed {
                 t.changed_at = Some(Instant::now());
@@ -1444,9 +1522,58 @@ impl App {
         if do_send {
             self.send(i, &ctx);
         }
-        ui.add_space(6.0);
-        ui.separator();
-        self.response_ui(ui, i);
+        if let Some(b) = big {
+            self.big = Some((i, b));
+        }
+        // Separador entre la petición y la respuesta: se arrastra (y se recuerda).
+        let (dy, reset) = splitter(ui, "division");
+        if reset {
+            self.session.split = None;
+            self.session_dirty = true;
+        } else if dy != 0.0 && area_h > 0.0 {
+            self.session.split = Some((split + dy / area_h).clamp(0.15, 0.85));
+            self.session_dirty = true;
+        }
+        card(ui, |ui| {
+            ui.set_min_height(ui.available_height() - 20.0);
+            self.response_ui(ui, i)
+        });
+    }
+
+    /// Ventana para editar en grande el cuerpo, las notas o un texto («Ampliar»).
+    fn big_window(&mut self, ctx: &Context) {
+        let Some((i, which)) = self.big else { return };
+        let Some(t) = self.tabs.get_mut(i) else {
+            self.big = None;
+            return;
+        };
+        let (title, text, code): (String, &mut String, bool) = match which {
+            Big::Body => (tf!("Cuerpo · {nombre}", nombre = t.req.name), &mut t.req.body.text, true),
+            Big::Notes => (tf!("Notas · {nombre}", nombre = t.req.name), &mut t.req.notes, false),
+            Big::Text(k) => match t.req.texts.get_mut(k) {
+                Some(f) => (tf!("Texto «{texto}» · {nombre}", texto = f.name, nombre = t.req.name), &mut f.text, true),
+                None => {
+                    self.big = None;
+                    return;
+                }
+            },
+        };
+        let mut open = true;
+        let mut changed = false;
+        Window::new(title).id(Id::unique("ampliar")).open(&mut open).default_size([900.0, 620.0]).default_pos(ctx.content_rect().center() - vec2(450.0, 310.0)).resizable(true).collapsible(false).show(ctx, |ui| {
+            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                let te = TextEdit::multiline(text).desired_width(f32::INFINITY).desired_rows(((ui.available_height() - 10.0) / ui.text_style_height(&TextStyle::Monospace)).max(10.0) as usize);
+                let te = if code { te.code_editor() } else { te };
+                changed |= ui.add(te).changed();
+            });
+        });
+        if changed {
+            t.changed_at = Some(Instant::now());
+            ctx.request_repaint_after(AUTOSAVE_AFTER);
+        }
+        if !open {
+            self.big = None;
+        }
     }
 
     fn response_ui(&mut self, ui: &mut Ui, i: usize) {
@@ -1468,12 +1595,11 @@ impl App {
         };
         ui.horizontal(|ui| {
             if let Some(r) = &out.response {
-                ui.label(RichText::new(format!("{} {}", r.status, r.reason)).strong().color(status_color(r.status, dark)));
-                ui.separator();
-                ui.label(fmt_ms(r.elapsed));
-                ui.separator();
-                ui.label(fmt_size(r.body.len()));
-                ui.separator();
+                // Estado en una insignia de su color (2xx verde, 3xx azul, 4xx ámbar, 5xx rojo).
+                crate::estilo::insignia(ui, &format!("{} {}", r.status, r.reason), status_color(r.status, dark));
+                ui.add_space(4.0);
+                crate::estilo::chip(ui, &fmt_ms(r.elapsed));
+                crate::estilo::chip(ui, &fmt_size(r.body.len()));
                 ui.weak(&r.http_version);
                 if r.url != out.sent.url && !r.url.is_empty() {
                     ui.separator();
@@ -2506,6 +2632,7 @@ impl eframe::App for App {
         });
         self.dialogs(&ctx);
         self.about_window(&ctx);
+        self.big_window(&ctx);
         self.updater_window(&ctx);
         crate::estilo::ventana_atajos(
             &ctx,
