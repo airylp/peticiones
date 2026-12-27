@@ -179,6 +179,8 @@ pub struct App {
     session: Session,
     session_dirty: bool,
     last_session_save: Instant,
+    /// Última revisión de órdenes de la línea de órdenes (`ordenes`).
+    last_orders: Instant,
     opts: Options,
     /// «Obtener token» en curso: (id del espacio, clave del token, resultado).
     token_job: Option<Receiver<(String, String, Result<store::Token, String>)>>,
@@ -800,6 +802,7 @@ impl App {
             pick: None,
             session_dirty: false,
             last_session_save: Instant::now(),
+            last_orders: Instant::now() - Duration::from_secs(5),
             opts,
             screenshot,
             frames: 0,
@@ -859,6 +862,42 @@ impl App {
         }
         if !open {
             self.show_updater = false;
+        }
+    }
+
+    /// Ejecuta las órdenes pendientes y avisa de que esta ventana está abierta.
+    fn run_orders(&mut self, ctx: &Context) {
+        if self.screenshot.is_some() && std::env::var_os("PETICIONES_ORDENES").is_none() {
+            return;
+        }
+        let Some(dir) = store::config_dir().map(|c| crate::ordenes::carpeta(&c)) else { return };
+        crate::ordenes::latido(&dir);
+        for orden in crate::ordenes::recoger(&dir) {
+            for (k, v) in orden {
+                if k != "abrir" {
+                    continue;
+                }
+                // Abrir una petición (recién creada o existente): su espacio, el árbol al día y la pestaña.
+                let path = PathBuf::from(&v);
+                let Some(space) = path.ancestors().skip(1).find(|d| d.join(store::SPACE_FILE).is_file()).map(Path::to_path_buf) else {
+                    self.msg(tf!("✖ {ruta} no está dentro de un espacio", ruta = v));
+                    continue;
+                };
+                self.add_space(space.clone());
+                if let Some(i) = self.space_of(&space) {
+                    self.spaces[i].expanded = true;
+                }
+                self.refresh_tree(&space);
+                self.open_request(&path);
+                // Con cuerpo, abrirla en esa pestaña; y desplegar su carpeta en el árbol.
+                if let Some(t) = self.active.and_then(|a| self.tabs.get_mut(a)).filter(|t| t.path == path) {
+                    if t.req.body.kind != BodyKind::None {
+                        t.sub = ReqTab::Body;
+                    }
+                }
+                ctx.data_mut(|d| d.insert_temp(Id::unique("revelar_peticion"), path.clone()));
+                ctx.send_viewport_cmd(ViewportCommand::Focus);
+            }
         }
     }
 
@@ -1299,6 +1338,8 @@ impl App {
             self.export_dir = Some(d);
             self.pick_folder(Pick::ExportPostman, ui.ctx());
         }
+        // La carpeta de una petición abierta por orden ya se desplegó: no forzarla más.
+        ui.ctx().data_mut(|d| d.remove::<PathBuf>(Id::unique("revelar_peticion")));
         if let Some(d) = import_to {
             self.dialog = Some(Dialog::Import(ImportDialog::new(Some(d))));
         }
@@ -2450,7 +2491,12 @@ fn tree_ui(ui: &mut Ui, nodes: &[Node], parent: &Path, active: Option<&Path>, ac
         match n {
             Node::Folder { name, path, children } => {
                 let id = ui.make_persistent_id(path);
-                let r = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false)
+                let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false);
+                // Petición abierta desde la línea de órdenes: desplegar las carpetas que la contienen.
+                if ui.ctx().data(|d| d.get_temp::<PathBuf>(Id::unique("revelar_peticion"))).is_some_and(|r| r.starts_with(path)) {
+                    state.set_open(true);
+                }
+                let r = state
                     .show_header(ui, |ui| {
                         ui.label(RichText::new(name).strong());
                     })
@@ -2628,6 +2674,12 @@ impl eframe::App for App {
         false
     }
 
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if let Some(c) = store::config_dir() {
+            crate::ordenes::adios(&crate::ordenes::carpeta(&c));
+        }
+    }
+
     /// Pruebas: PETICIONES_RATON='x,y;d;u;t:texto;k:Ctrl+S;r' mueve el ratón,
     /// pulsa (d) y suelta (u), escribe, pulsa una tecla o hace clic derecho (r):
     /// un paso por fotograma desde el 10 (solo en modo captura).
@@ -2681,6 +2733,12 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_responses();
+        // Órdenes de la línea de órdenes (`peticiones --crear … --abrir`, `--abrir ruta`): cada segundo.
+        if self.last_orders.elapsed() >= Duration::from_secs(1) {
+            self.last_orders = Instant::now();
+            self.run_orders(&ctx);
+        }
+        ctx.request_repaint_after(Duration::from_secs(1));
         self.poll_pick();
         self.poll_fetch();
         self.autosave();

@@ -79,6 +79,18 @@ pone sus propios valores.
 - Guardado automático; Ctrl+Enter envía, Ctrl+S guarda, Ctrl+W cierra la pestaña.
 - Interfaz en español, inglés y francés.
 
+## Desde la línea de órdenes
+
+Para scripts (o un asistente como Claude): crear peticiones y verlas en la ventana abierta,
+que recoge las órdenes al momento (si está cerrada, al abrirla).
+
+    peticiones --espacios
+    peticiones --crear --espacio "Facturación" --nombre "Alta factura" --metodo POST \
+        --url "{{base}}/facturas" --cabecera "X-Folio: {{folio}}" \
+        --cuerpo '{"documento": "{{$base64(xml)}}"}' --texto xml=@factura.xml --abrir
+    peticiones --vista "ruta/Alta factura.toml"   # lo que se enviaría, ya resuelto
+    peticiones --ver RUTA · --abrir RUTA · --ayuda
+
 ## Compilar
 
 ```bash

@@ -368,3 +368,4 @@ La autenticación {tipo} se añade al enviar.	{tipo} authentication is added whe
 Sin cuerpo.	No body.	Pas de corps.
 Variables sin valor (se enviarían tal cual): {v}	Variables without a value (would be sent as is): {v}	Variables sans valeur (envoyées telles quelles) : {v}
 Vista previa	Preview	Aperçu
+✖ {ruta} no está dentro de un espacio	✖ {ruta} is not inside a space	✖ {ruta} n'est pas dans un espace

@@ -13,7 +13,9 @@ mod icon;
 mod icons;
 mod import;
 mod model;
+mod cli;
 mod colorea;
+mod ordenes;
 mod store;
 mod update;
 mod vars;
@@ -29,6 +31,11 @@ pub const APP: icon::Marca = icon::Marca {
 
 fn main() -> eframe::Result {
     let args: Vec<std::path::PathBuf> = std::env::args_os().skip(1).map(Into::into).collect();
+    // Crear, ver y abrir peticiones desde la línea de órdenes (ver `cli`).
+    let text_args: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+    if let Some(code) = cli::run(&text_args) {
+        std::process::exit(code);
+    }
     // Empaquetado: `peticiones --iconset carpeta` (macOS) y `peticiones --ico archivo.ico` (Windows).
     match args.first().and_then(|a| a.to_str()) {
         // Dónde guarda ajustes, secretos y tokens (portable: `datos` junto al .exe).

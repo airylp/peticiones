@@ -29,7 +29,6 @@ fn is_false(b: &bool) -> bool {
 }
 
 impl Pair {
-    #[cfg(test)]
     pub fn new(name: &str, value: &str) -> Pair {
         Pair { name: name.into(), value: value.into(), enabled: true }
     }
