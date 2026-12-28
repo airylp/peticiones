@@ -91,6 +91,9 @@ que recoge las órdenes al momento (si está cerrada, al abrirla).
     peticiones --vista "ruta/Alta factura.toml"   # lo que se enviaría, ya resuelto
     peticiones --ver RUTA · --abrir RUTA · --ayuda
 
+Guía completa, con el formato de los archivos y una guía para agentes:
+[docs/LINEA-DE-ORDENES.md](docs/LINEA-DE-ORDENES.md).
+
 ## Compilar
 
 ```bash

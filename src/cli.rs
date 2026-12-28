@@ -22,7 +22,10 @@ Uso:
   peticiones --vista RUTA     lo que se enviaría: URL, cabeceras y cuerpo con las
                               variables, secretos y {{$base64(…)}} ya resueltos
   peticiones --abrir RUTA     la abre en la ventana abierta (o al abrir peticiones)
-  peticiones --carpeta-datos  dónde guarda ajustes, secretos y tokens";
+  peticiones --carpeta-datos  dónde guarda ajustes, secretos y tokens
+
+Salida: 0 bien, 1 error, 2 uso incorrecto. Guía completa (también para agentes):
+https://github.com/airylp/peticiones/blob/main/docs/LINEA-DE-ORDENES.md";
 
 fn opt(args: &[String], name: &str) -> Option<String> {
     args.iter().rposition(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
